@@ -50,6 +50,11 @@ For Balance Sheet, Profit and Loss Statement, Cash Flow, and Custom Financial St
 	- hide_when_empty rows suppressed,
 	- avoids showing zeroes for intentionally blank/hidden rows.
 
+Balance Sheet and Profit and Loss templates in Summary mode include expand/collapse controls for account rows.
+Each side of a columnar template expands independently. Details follow the account hierarchy
+and include only accounts matched by the template row. Expansion does not change totals.
+Account Breakdown remains the fully expanded detail view.
+
 ## Compatibility
 
 - Frappe 15

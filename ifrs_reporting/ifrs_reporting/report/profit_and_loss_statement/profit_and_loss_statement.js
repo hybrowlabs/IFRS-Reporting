@@ -129,6 +129,12 @@ frappe.query_reports[PL_REPORT_NAME]["filters"].push(
 		fieldtype: "Link",
 		options: "Financial Report Template",
 		get_query: { filters: { report_type: PL_REPORT_NAME, disabled: 0 } },
+		on_change: function () {
+			if (!frappe.query_report.get_filter_value("report_template")) {
+				ifrs_reporting.remove_expand_collapse_buttons(frappe.query_report);
+			}
+			frappe.query_report.refresh();
+		},
 	},
 	{
 		fieldname: "show_account_details",

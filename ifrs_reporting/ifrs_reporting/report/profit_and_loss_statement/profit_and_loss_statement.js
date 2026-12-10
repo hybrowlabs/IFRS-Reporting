@@ -86,10 +86,17 @@ function format_ifrs_template_row(value, row, column, data, default_formatter, f
 			formatted_value = (formatting.prefix || "• ") + formatted_value;
 		}
 
-		if (data._segment_info && data._segment_info.total_segments === 1) {
+		if (data._segment_info?.total_segments === 1 && !formatting.tree_key) {
 			column.is_tree = true;
 		} else if (formatting.indent && formatting.indent > 0) {
 			formatted_value = "&nbsp;".repeat(formatting.indent * 4) + formatted_value;
+		}
+		if (formatting.account_tree?.length) {
+			const expanded = frappe.query_report._expanded_accounts?.has(formatting.tree_key);
+			formatted_value = `<button type="button" class="btn btn-xs btn-link template-account-toggle"
+				data-tree-key="${frappe.utils.escape_html(formatting.tree_key)}"
+				aria-expanded="${Boolean(expanded)}" aria-label="${__(expanded ? "Collapse" : "Expand")}">
+				${expanded ? "▾" : "▸"}</button>${formatted_value}`;
 		}
 
 		return style_custom_value(formatted_value, formatting, null);
@@ -122,6 +129,12 @@ frappe.query_reports[PL_REPORT_NAME]["filters"].push(
 		fieldtype: "Link",
 		options: "Financial Report Template",
 		get_query: { filters: { report_type: PL_REPORT_NAME, disabled: 0 } },
+		on_change: function () {
+			if (!frappe.query_report.get_filter_value("report_template")) {
+				ifrs_reporting.remove_expand_collapse_buttons(frappe.query_report);
+			}
+			frappe.query_report.refresh();
+		},
 	},
 	{
 		fieldname: "show_account_details",
@@ -166,3 +179,7 @@ frappe.query_reports[PL_REPORT_NAME]["filters"].push(
 
 frappe.query_reports[PL_REPORT_NAME]["export_hidden_cols"] = true;
 frappe.query_reports[PL_REPORT_NAME]["formatter"] = format_ifrs_template_row;
+
+frappe.query_reports[PL_REPORT_NAME].after_datatable_render = function () {
+	return ifrs_reporting.after_template_render();
+};

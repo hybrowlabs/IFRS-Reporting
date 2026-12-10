@@ -1369,6 +1369,17 @@ class DataFormatter:
 		self.formatting_engine = FormattingEngine()
 
 		self.organizer = SegmentOrganizer(context.processed_rows)
+		self.account_tree = {}
+		if context.template.report_type in ("Balance Sheet", "Profit and Loss Statement"):
+			self.account_tree = {
+				account.name: account
+				for account in frappe.get_all(
+					"Account",
+					filters={"company": context.filters.get("company")},
+					fields=["name", "account_name", "parent_account", "is_group", "lft"],
+					order_by="lft",
+				)
+			}
 
 		if self.organizer.is_single_segment:
 			self.formatter = SingleSegmentFormatter(context, self.formatting_engine)
@@ -1395,6 +1406,15 @@ class DataFormatter:
 						"total_segments": len(section.segments),
 						"period_keys": [p["key"] for p in self.context.period_list],  # Add period keys
 					}
+					if self.account_tree and not self.context.show_detailed:
+						for segment in section.segments:
+							if row_index >= len(segment.rows):
+								continue
+							row_data = segment.rows[row_index]
+							if not row_data.account_details:
+								continue
+							values = formatted_row.get("segment_values", {}).get(segment.id, formatted_row)
+							values["account_tree"] = self._account_breakdown(row_data)
 					formatted_data.append(formatted_row)
 
 		return formatted_data
@@ -1422,6 +1442,38 @@ class DataFormatter:
 						expanded_rows.extend(detail_rows)
 
 				segment.rows = expanded_rows
+
+	def _account_breakdown(self, row_data):
+		"""Roll up only the accounts matched by this template row."""
+		nodes = {}
+		period_keys = [period["key"] for period in self.context.period_list]
+		for name, account_data in row_data.account_details.items():
+			amounts = account_data.get_ordered_values(period_keys, row_data.row.balance_type)
+			if not any(amounts):
+				continue
+			account = self.account_tree.get(name)
+			if not account:
+				continue
+			while account:
+				node = nodes.setdefault(account.name, {
+					"account": account.name, "account_name": account.account_name,
+					"parent_account": account.parent_account, "children": [],
+					"values": {key: 0 for key in period_keys},
+				})
+				for key, amount in zip(period_keys, amounts):
+					node["values"][key] += amount
+				account = self.account_tree.get(account.parent_account)
+		roots = []
+		for account in self.account_tree.values():
+			if account.name not in nodes:
+				continue
+			node = nodes[account.name]
+			parent = nodes.get(account.parent_account)
+			(parent["children"] if parent else roots).append(node)
+		# Shared ancestors add no information below the template heading.
+		while len(roots) == 1 and roots[0]["children"]:
+			roots = roots[0]["children"]
+		return roots
 
 
 class FormattingEngine:

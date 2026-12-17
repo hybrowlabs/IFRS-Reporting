@@ -7,7 +7,7 @@ ifrs_reporting.after_template_render = function () {
 		return;
 	}
 	if (!report._template_rendering && report._template_display_data !== report.data) {
-		report._template_source = report.data;
+		report._template_source = drop_restated_account_trees(report.data);
 		report._expanded_accounts = new Set();
 		render_template_accounts(report);
 	}
@@ -48,6 +48,29 @@ function add_expand_collapse_buttons(report) {
 			render_template_accounts(report);
 		}),
 	];
+}
+
+function drop_restated_account_trees(source) {
+	// A line the statement already breaks down underneath it must not expand into the
+	// same ledgers as well. The block total carries every ledger of every group below
+	// it, so expanding it restates the group lines that are printed next -- and each of
+	// those expands to the same ledgers again. Only the deepest line of a statement
+	// keeps its ledgers, which is where a reader expects to find them.
+	const segments = Object.keys(source.find((row) => row.segment_values)?.segment_values || {});
+
+	for (const segment of segments.length ? segments : [""]) {
+		const rows = source
+			.map((row) => (segment ? row.segment_values?.[segment] : row))
+			.filter(Boolean);
+
+		rows.forEach((values, index) => {
+			if (values.is_blank_line) return;
+			const next = rows.slice(index + 1).find((row) => row && !row.is_blank_line);
+			if (next && (next.indent || 0) > (values.indent || 0)) values.account_tree = [];
+		});
+	}
+
+	return source;
 }
 
 function collect_expandable_keys(source) {

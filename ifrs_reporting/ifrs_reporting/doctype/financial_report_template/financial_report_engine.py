@@ -1473,6 +1473,8 @@ class DataFormatter:
 		# Shared ancestors add no information below the template heading.
 		while len(roots) == 1 and roots[0]["children"]:
 			roots = roots[0]["children"]
+		if len(roots) == 1 and not roots[0]["children"]:
+			return []
 		return roots
 
 

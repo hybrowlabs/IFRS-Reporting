@@ -8,8 +8,8 @@ ifrs_reporting.after_template_render = function () {
 	}
 	if (!report._template_rendering && report._template_display_data !== report.data) {
 		report._template_source = nest_template_rows(drop_restated_account_trees(report.data));
-		// open by default, so the statement reads the same as the standard report
-		report._expanded_accounts = collect_expandable_keys(report._template_source);
+		// everything starts collapsed; Expand All opens the lot
+		report._expanded_accounts = new Set();
 		render_template_accounts(report);
 	}
 	$(report.page.wrapper).off("click.template-accounts").on(
@@ -22,10 +22,53 @@ ifrs_reporting.after_template_render = function () {
 			render_template_accounts(report);
 		}
 	);
+	wrap_export_and_print(report);
+	hide_stock_tree_footer(report);
 	add_expand_collapse_buttons(report);
+	// the standard statements ask the table to hide every row deeper than indent 3
+	// (initial_depth) right before this hook runs; a template shows its own depth
+	report.datatable?.rowmanager.setTreeDepth(Number.MAX_SAFE_INTEGER);
 };
 
+// The stock Expand All / Collapse All sit in the report footer, which is built after the
+// table; a template report has its own pair in the toolbar, so drop the stock one.
+function hide_stock_tree_footer(report) {
+	if (report._template_footer_wrapped) return;
+	report._template_footer_wrapped = true;
+	const original = report.show_footer_message.bind(report);
+	report.show_footer_message = (...args) => {
+		original(...args);
+		if (report.get_filter_value("report_template")) report.$tree_footer?.remove();
+	};
+}
+
 ifrs_reporting.remove_expand_collapse_buttons = remove_expand_collapse_buttons;
+
+// Export and Print read the rows on screen, so a statement left collapsed would leave
+// the ledgers out of the file. Open everything for the duration of the call, then put the
+// reader's view back.
+function wrap_export_and_print(report) {
+	if (report._template_export_wrapped) return;
+	report._template_export_wrapped = true;
+
+	for (const method of ["get_data_for_csv", "get_data_for_print"]) {
+		const original = report[method].bind(report);
+		report[method] = (...args) => {
+			if (!report.get_filter_value("report_template") || !report._template_source) {
+				return original(...args);
+			}
+			const view = report._expanded_accounts;
+			report._expanded_accounts = collect_expandable_keys(report._template_source);
+			render_template_accounts(report);
+			try {
+				return original(...args);
+			} finally {
+				report._expanded_accounts = view;
+				render_template_accounts(report);
+			}
+		};
+	}
+}
 
 function remove_expand_collapse_buttons(report) {
 	(report._template_buttons || []).forEach((button) => button.remove());
@@ -65,13 +108,19 @@ function drop_restated_account_trees(source) {
 			.filter(Boolean);
 
 		rows.forEach((values, index) => {
-			if (values.is_blank_line) return;
-			const next = rows.slice(index + 1).find((row) => row && !row.is_blank_line);
+			if (is_spacer(values)) return;
+			const next = rows.slice(index + 1).find((row) => row && !is_spacer(row));
 			if (next && (next.indent || 0) > (values.indent || 0)) values.account_tree = [];
 		});
 	}
 
 	return source;
+}
+
+// A section heading (a Blank Line row carrying a display name) is a real line that owns
+// the rows below it; only a nameless blank line is spacing.
+function is_spacer(values) {
+	return Boolean(values.is_blank_line) && !(values.account_name || values.account);
 }
 
 function nest_template_rows(source) {
@@ -85,16 +134,23 @@ function nest_template_rows(source) {
 		const roots = [];
 		const stack = [];
 
-		for (const row of source) {
-			const values = segment ? row.segment_values?.[segment] : row;
-			if (!values) continue;
+		// the server pads the shorter column with bare blank rows (no indent); they carry
+		// nothing and would stay on screen as empty lines once the groups are closed, and
+		// the columns are padded back to the same length below
+		const lines = source
+			.map((row) => (segment ? row.segment_values?.[segment] : row))
+			.filter((values) => values && !(values.is_blank_line && values.indent === undefined));
 
+		lines.forEach((values, position) => {
 			const node = { ...values };
-			const indent = node.indent || 0;
+			// a spacer sits with the line that follows it: inside the open group when that
+			// line is deeper, outside it otherwise
+			const following = is_spacer(node) ? lines.slice(position + 1).find((line) => !is_spacer(line)) : null;
+			const indent = (following ? following.indent : node.indent) || 0;
 
 			while (stack.length && (stack.at(-1).indent || 0) >= indent) stack.pop();
 
-			if (stack.length && !node.is_blank_line) {
+			if (stack.length) {
 				const parent = stack.at(-1);
 				if (!parent.template_children) {
 					parent.template_children = true;
@@ -109,8 +165,8 @@ function nest_template_rows(source) {
 				roots.push(node);
 			}
 
-			if (!node.is_blank_line) stack.push(node);
-		}
+			if (!is_spacer(node)) stack.push(node);
+		});
 
 		return roots;
 	});
@@ -199,7 +255,14 @@ function render_template_accounts(report) {
 	}
 	report.data = data;
 	report._template_display_data = data;
+	// collapsing is done here, so the stock tree must not draw its own arrows; it stays
+	// on the report afterwards because Export offers "Include indentation" only for a tree
+	const tree_report = report.tree_report;
+	report.tree_report = false;
 	report._template_rendering = true;
 	try { report.render_datatable(); }
-	finally { report._template_rendering = false; }
+	finally {
+		report._template_rendering = false;
+		report.tree_report = tree_report;
+	}
 }
